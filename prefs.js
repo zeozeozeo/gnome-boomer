@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 import Adw from 'gi://Adw';
-import Gdk from 'gi://Gdk?version=4.0';
-import Gtk from 'gi://Gtk?version=4.0';
+import Gdk from 'gi://Gdk';
+import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 

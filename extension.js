@@ -596,7 +596,6 @@ export default class BoomerExtension extends Extension {
         this._settings = this.getSettings();
         this._overlay = null;
         this._keybindingAdded = false;
-        this._sessionModeId = 0;
 
         Main.wm.addKeybinding(
             'toggle',
@@ -606,14 +605,14 @@ export default class BoomerExtension extends Extension {
             () => this._toggle());
         this._keybindingAdded = true;
 
-        this._sessionModeId = Main.sessionMode.connect('updated', () => {
+        Main.sessionMode.connectObject('updated', () => {
             const mode = Main.sessionMode.currentMode;
             if (this._overlay &&
                 (mode === 'gdm' ||
                  mode === 'unlock-dialog' ||
                  mode === 'initial-setup'))
                 this._overlay.close();
-        });
+        }, this);
     }
 
     disable() {
@@ -622,10 +621,7 @@ export default class BoomerExtension extends Extension {
             this._overlay = null;
         }
 
-        if (this._sessionModeId) {
-            Main.sessionMode.disconnect(this._sessionModeId);
-            this._sessionModeId = 0;
-        }
+        Main.sessionMode.disconnectObject(this);
 
         if (this._keybindingAdded) {
             Main.wm.removeKeybinding('toggle');
