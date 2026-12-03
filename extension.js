@@ -132,6 +132,7 @@ class BoomerOverlay {
         this._closed = false;
 
         this._monitorRect = null;
+        this._monitorScale = 1;
         this._width = 0;
         this._height = 0;
         this._contentScale = 1;
@@ -150,6 +151,7 @@ class BoomerOverlay {
         this._previousMouse = {x: 0, y: 0};
         this._dragging = false;
         this._mirror = false;
+        this._scalingFilter = null;
 
         this._flashlight = {
             enabled: false,
@@ -195,6 +197,7 @@ class BoomerOverlay {
         }
 
         this._monitorRect = rect;
+        this._monitorScale = global.display.get_monitor_scale(monitor);
         this._contentScale = contentScale > 0 ? contentScale : 1;
         try {
             this._createOverlay(content);
@@ -244,9 +247,6 @@ class BoomerOverlay {
             content_gravity: Clutter.ContentGravity.RESIZE_FILL,
         });
         this._image.set_pivot_point(0, 0);
-
-        this._image.set_content_scaling_filters(
-            Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
 
         this._overlay.add_child(this._image);
 
@@ -401,9 +401,25 @@ class BoomerOverlay {
         }
     }
 
+    _updateScalingFilter() {
+        const devicePixelsPerTexel =
+            this._camera.scale * this._monitorScale / this._contentScale;
+        const filter = devicePixelsPerTexel > 1
+            ? Clutter.ScalingFilter.NEAREST
+            : Clutter.ScalingFilter.LINEAR;
+
+        if (filter === this._scalingFilter)
+            return;
+
+        this._scalingFilter = filter;
+        this._image.set_content_scaling_filters(filter, filter);
+    }
+
     _applyTransform() {
         if (!this._image)
             return;
+
+        this._updateScalingFilter();
 
         const scale = this._camera.scale;
         const halfWidth = this._width * 0.5;
