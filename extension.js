@@ -13,8 +13,11 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+const SHELL_MAJOR = Number.parseInt(Config.PACKAGE_VERSION.split('.')[0], 10);
 
 const DEFAULT_CONFIG = {
     minScale: 0.01,
@@ -29,12 +32,6 @@ const VELOCITY_THRESHOLD = 15.0;
 const FL_MAX_SHADOW = 0.8;
 const FL_SHADOW_SPEED = 6.0;
 const TIMELINE_DURATION_MS = 24 * 60 * 60 * 1000;
-
-const PROMISIFIED_KEY = '__boomerScreenshotPromisified';
-if (!globalThis[PROMISIFIED_KEY]) {
-    Gio._promisify(Shell.Screenshot.prototype, 'screenshot_stage_to_content');
-    globalThis[PROMISIFIED_KEY] = true;
-}
 
 function defaultConfigPath() {
     return GLib.build_filenamev([GLib.get_user_config_dir(), 'boomer', 'config']);
@@ -134,6 +131,7 @@ class BoomerOverlay {
         this._timeline = null;
         this._closed = false;
 
+        this._monitorRect = null;
         this._width = 0;
         this._height = 0;
         this._contentScale = 1;
@@ -168,25 +166,35 @@ class BoomerOverlay {
         if (this._overlay || this._closed)
             return false;
 
-        this._config = (await readConfig(this._configPath)) ?? {...DEFAULT_CONFIG};
-        if (this._closed)
-            return false;
+        const monitor = global.display.get_current_monitor();
+        const rect = global.display.get_monitor_geometry(monitor);
 
         let content;
         let contentScale;
         try {
-            const shooter = new Shell.Screenshot();
-            [content, contentScale] = await shooter.screenshot_stage_to_content();
+            const stage = global.stage;
+            const [ok, , , scale] = stage.get_capture_final_size(rect);
+            if (!ok)
+                throw new Error(_('The monitor could not be captured'));
+
+            content = SHELL_MAJOR >= 50
+                ? stage.paint_to_content(rect, scale, null,
+                    Clutter.PaintFlag.NO_CURSORS)
+                : stage.paint_to_content(rect, scale,
+                    Clutter.PaintFlag.NO_CURSORS);
+            contentScale = scale;
         } catch (e) {
             Main.notifyError(_('Boomer could not capture the screen'), e.message);
             return false;
         }
 
+        this._config = (await readConfig(this._configPath)) ?? {...DEFAULT_CONFIG};
         if (this._closed) {
             content = null;
             return false;
         }
 
+        this._monitorRect = rect;
         this._contentScale = contentScale > 0 ? contentScale : 1;
         try {
             this._createOverlay(content);
@@ -201,23 +209,27 @@ class BoomerOverlay {
         if (this._closed)
             return;
 
-        const [width, height] = [global.stage.width, global.stage.height];
+        const rect = this._monitorRect;
+        const width = rect.width;
+        const height = rect.height;
         const [pointerX, pointerY] = global.get_pointer();
+        const localPointerX = pointerX - rect.x;
+        const localPointerY = pointerY - rect.y;
 
         this._width = width;
         this._height = height;
-        this._mouse = {x: pointerX, y: pointerY};
-        this._previousMouse = {x: pointerX, y: pointerY};
-        this._camera.pivotX = pointerX;
-        this._camera.pivotY = pointerY;
+        this._mouse = {x: localPointerX, y: localPointerY};
+        this._previousMouse = {x: localPointerX, y: localPointerY};
+        this._camera.pivotX = localPointerX;
+        this._camera.pivotY = localPointerY;
 
         this._overlay = new St.Widget({
             name: 'boomer-overlay',
             reactive: true,
             can_focus: true,
             clip_to_allocation: true,
-            x: 0,
-            y: 0,
+            x: rect.x,
+            y: rect.y,
             width,
             height,
             style: 'background-color: #1a1a1a;',
@@ -233,10 +245,8 @@ class BoomerOverlay {
         });
         this._image.set_pivot_point(0, 0);
 
-        const filter = this._contentScale > 1
-            ? Clutter.ScalingFilter.LINEAR
-            : Clutter.ScalingFilter.NEAREST;
-        this._image.set_content_scaling_filters(filter, filter);
+        this._image.set_content_scaling_filters(
+            Clutter.ScalingFilter.NEAREST, Clutter.ScalingFilter.NEAREST);
 
         this._overlay.add_child(this._image);
 
@@ -487,7 +497,10 @@ class BoomerOverlay {
     }
 
     _onMotion(event) {
-        const [x, y] = event.get_coords();
+        const rect = this._monitorRect;
+        const [stageX, stageY] = event.get_coords();
+        const x = stageX - rect.x;
+        const y = stageY - rect.y;
         this._mouse = {x, y};
 
         if (this._dragging) {
